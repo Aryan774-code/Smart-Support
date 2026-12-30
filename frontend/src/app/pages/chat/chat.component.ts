@@ -69,13 +69,16 @@ export class ChatComponent implements OnInit, OnDestroy {
     this.userInput = '';
     this.isLoading = true;
 
-    this.chatService.sendMessage(userMessage).subscribe({
+    this.chatService.sendMessage(this.messages).subscribe({
       next: (response) => {
         this.messages.push({ sender: 'bot', text: response.response });
         this.isLoading = false;
       },
       error: (err) => {
-        this.messages.push({ sender: 'bot', text: 'Sorry, something went wrong. Please try again.' });
+        const text = err.status === 0
+          ? 'Smart Support is not running. Close this window and open the app again.'
+          : err.error?.error ?? 'Sorry, something went wrong. Please try again.';
+        this.messages.push({ sender: 'bot', text, isError: true });
         this.isLoading = false;
         console.error(err);
       }

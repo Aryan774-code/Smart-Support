@@ -24,11 +24,17 @@ repositories {
 }
 
 dependencies {
-    // Keep only these three dependencies
     implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'com.anthropic:anthropic-java:3.24.0'
     compileOnly 'org.projectlombok:lombok'
     annotationProcessor 'org.projectlombok:lombok'
-
-    // Remove the test dependencies for simplicity in this context
 }
 
+
+tasks.named('bootJar') {
+    archiveFileName = 'smart-support.jar'
+    // The built web app is served by the backend.
+    from('../frontend/dist/smart-support-dashboard/browser') {
+        into 'BOOT-INF/classes/static'
+    }
+}

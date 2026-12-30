@@ -1,11 +1,11 @@
 package smartsupport.dto;
 
-import lombok.Data;
-import lombok.NoArgsConstructor;
+import java.util.List;
 
-// Lombok annotation to automatically create getters, setters, toString, etc.
-@Data
-@NoArgsConstructor
-public class ChatRequest {
-    private String prompt;
+/** The whole conversation so far, oldest message first. */
+public record ChatRequest(List<ChatMessage> messages) {
+
+    /** sender is "user" or "bot", as in the frontend. */
+    public record ChatMessage(String sender, String text) {
+    }
 }

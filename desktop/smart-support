@@ -1,0 +1,137 @@
+#!/usr/bin/python3
+"""Opens Smart Support in its own window and stops the backend when that window closes."""
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib, Gtk  # noqa: E402
+
+PORT = 47810
+URL = f"http://localhost:{PORT}/"
+APP_DIR = Path(__file__).resolve().parent
+KEY_FILE = Path.home() / ".config/smart-support/api-key"
+LOG_FILE = APP_DIR / "backend.log"
+BROWSERS = ("brave-browser", "google-chrome", "chromium", "microsoft-edge")
+
+
+def show_error(text):
+    dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
+                               text="Smart Support", secondary_text=text)
+    dialog.run()
+    dialog.destroy()
+
+
+def check_key(key):
+    """Returns a problem to show, or None. Listing models is free."""
+    if key.startswith("sk-ant-admin"):
+        return "That is an Admin key. Create a regular API key instead."
+    if not key.startswith("sk-ant-") or not key.isascii():
+        return "That is not a Claude API key. They start with sk-ant-"
+    request = urllib.request.Request("https://api.anthropic.com/v1/models?limit=1",
+                                     headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
+    try:
+        urllib.request.urlopen(request, timeout=15).close()
+    except urllib.error.HTTPError as error:
+        if error.code == 401:
+            return "Claude rejected this key. Copy it again from the Console."
+    except (urllib.error.URLError, OSError):
+        return "Could not reach Claude to check the key. Are you online?"
+    return None
+
+
+def save_key(key):
+    KEY_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    KEY_FILE.unlink(missing_ok=True)
+    with os.fdopen(os.open(KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+        file.write(key)
+
+
+def ask_for_key():
+    dialog = Gtk.Dialog(title="Smart Support")
+    dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Save", Gtk.ResponseType.OK)
+    dialog.set_default_response(Gtk.ResponseType.OK)
+    dialog.set_default_size(460, -1)
+    box = dialog.get_content_area()
+    box.set_spacing(10)
+    box.set_border_width(16)
+    label = Gtk.Label(label="Paste your Claude API key. It is saved on this computer only and never shown.",
+                      xalign=0, wrap=True)
+    entry = Gtk.Entry(visibility=False, activates_default=True, input_purpose=Gtk.InputPurpose.PASSWORD)
+    link = Gtk.LinkButton(uri="https://platform.claude.com/keys/api-keys", label="Create a key in the Claude Console")
+    link.set_halign(Gtk.Align.START)
+    status = Gtk.Label(xalign=0, wrap=True)
+    for widget in (label, entry, link, status):
+        box.add(widget)
+    dialog.show_all()
+    entry.grab_focus()
+    saved = False
+    while dialog.run() == Gtk.ResponseType.OK:
+        status.set_text("Checking the key...")
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        key = "".join(entry.get_text().split())
+        problem = check_key(key)
+        if problem is None:
+            save_key(key)
+            saved = True
+            break
+        entry.set_text("")
+        status.set_text(problem)
+    dialog.destroy()
+    while Gtk.events_pending():
+        Gtk.main_iteration()
+    return saved
+
+
+def is_running():
+    with socket.socket() as probe:
+        return probe.connect_ex(("127.0.0.1", PORT)) == 0
+
+
+def open_window():
+    """Opens the app window. Returns its process, or None if only a normal browser tab was possible."""
+    browser = next(filter(None, map(shutil.which, BROWSERS)), None)
+    if browser is None:
+        subprocess.Popen(["xdg-open", URL])
+        return None
+    # A separate profile gives the app its own process, so we notice when the window closes.
+    return subprocess.Popen([browser, f"--app={URL}", f"--user-data-dir={APP_DIR / 'window'}",
+                             "--no-first-run", "--no-default-browser-check", "--window-size=1100,800"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def main():
+    GLib.set_prgname("smart-support")
+    if "--change-key" in sys.argv:
+        ask_for_key()
+        return
+    if is_running():
+        open_window()
+        return
+    if not (KEY_FILE.is_file() and KEY_FILE.stat().st_size) and not ask_for_key():
+        return
+    with open(LOG_FILE, "w") as log:
+        backend = subprocess.Popen(["java", "-jar", APP_DIR / "smart-support.jar"], stdout=log, stderr=log)
+    try:
+        deadline = time.monotonic() + 40
+        while not is_running():
+            if backend.poll() is not None or time.monotonic() > deadline:
+                show_error(f"The app could not start. Details are in {LOG_FILE}")
+                return
+            time.sleep(0.2)
+        (open_window() or backend).wait()
+    finally:
+        backend.terminate()
+
+
+if __name__ == "__main__":
+    main()

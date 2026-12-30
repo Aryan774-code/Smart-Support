@@ -6,6 +6,7 @@ import { Observable, of } from 'rxjs';
 export interface Message {
   sender: 'user' | 'bot';
   text: string;
+  isError?: boolean; // Shown in the chat but never sent to Claude
 }
 
 // Define the structure of a full conversation
@@ -25,14 +26,17 @@ interface ChatResponse {
   providedIn: 'root'
 })
 export class ChatService {
-  private apiUrl = 'http://localhost:8080/api/chat';
+  private apiUrl = '/api/chat';
   private historyKey = 'smart-support-chat-history';
 
   constructor(private http: HttpClient) { }
 
-  sendMessage(userMessage: string): Observable<ChatResponse> {
-    const requestBody = { prompt: userMessage };
-    return this.http.post<ChatResponse>(this.apiUrl, requestBody);
+  // Sends the whole conversation, because the API keeps no memory between requests.
+  sendMessage(conversation: Message[]): Observable<ChatResponse> {
+    const messages = conversation
+      .filter(message => !message.isError)
+      .map(({ sender, text }) => ({ sender, text }));
+    return this.http.post<ChatResponse>(this.apiUrl, { messages });
   }
 
   // --- HISTORY MANAGEMENT ---
